@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="it">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>Toon Runner</title>
+		<style>
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+body { color: #f3e3a8; background: #0d0a1a; overflow: hidden; touch-action: none; }
+#canvas { display: block; }
+#canvas:focus { outline: none; }
+#status {
+	position: absolute; inset: 0;
+	display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px;
+	background: radial-gradient(ellipse at 50% 40%, #2d1f55 0%, #150f2b 60%, #0d0a1a 100%);
+	visibility: hidden;
+	font-family: 'Courier New', monospace; letter-spacing: 0.25em;
+}
+#status-label { image-rendering: pixelated; animation: pulse 1.2s steps(4, end) infinite; }
+@keyframes pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+#status-icon { width: 96px; height: 96px; image-rendering: pixelated; animation: bob 0.8s steps(2, end) infinite; }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+#status-progress {
+	display: none; appearance: none; -webkit-appearance: none;
+	width: min(60%, 420px); height: 26px; border: 0; border-radius: 0; padding: 5px;
+	background: #f5c242; box-sizing: border-box;
+	clip-path: polygon(0 6px, 6px 6px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 6px), 0 calc(100% - 6px));
+}
+#status-progress::-webkit-progress-bar { background: #1b1233; }
+#status-progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, #ffe27a 0 12px, transparent 12px 16px); }
+#status-progress::-moz-progress-bar { background: repeating-linear-gradient(90deg, #ffe27a 0 12px, transparent 12px 16px); }
+#status-pct { image-rendering: pixelated; opacity: 0.9; }
+#status-notice {
+	display: none; background-color: #5b3943; border-radius: 0.5rem; border: 1px solid #9b3943;
+	color: #e0e0e0; font-family: Arial, sans-serif; letter-spacing: normal; line-height: 1.3;
+	margin: 0 2rem; padding: 1rem; text-align: center;
+}
+		</style>
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+	</head>
+	<body>
+		<canvas id="canvas">Il browser non supporta il canvas.</canvas>
+		<noscript>Il browser non supporta JavaScript.</noscript>
+		<div id="status">
+			<canvas id="status-icon" width="16" height="16"></canvas>
+			<canvas id="status-label"></canvas>
+			<progress id="status-progress"></progress>
+			<canvas id="status-pct"></canvas>
+			<div id="status-notice"></div>
+		</div>
+<script>
+(function () {
+	// spada a pixel (la stessa dell'icona nel gioco): lama blu, elsa e pomolo oro
+	const n = 16, g = [];
+	for (let y = 0; y < n; y++) g.push(new Array(n).fill('.'));
+	const put = (x, y, c) => { if (x >= 0 && y >= 0 && x < n && y < n) g[y][x] = c; };
+	for (let t = 5; t < 15; t++) { put(t, n - 1 - t, 'B'); put(t, n - 2 - t, 'w'); }
+	put(14, 1, 'w'); put(15, 0, 'w');
+	for (let k = -2; k <= 2; k++) { put(4 + k, 11 + k, 'g'); put(5 + k, 11 + k, 'g'); }
+	for (let t = 1; t < 4; t++) put(t, n - 1 - t, 'h');
+	put(0, 15, 'g');
+	const out = g.map((r) => r.slice());
+	for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+		if (g[y][x] !== '.') continue;
+		for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+			const xx = x + dx, yy = y + dy;
+			if (xx >= 0 && yy >= 0 && xx < n && yy < n && g[yy][xx] !== '.') { out[y][x] = 'o'; break; }
+		}
+	}
+	// font a pixel 5x7 (stesso stile del gioco)
+	const F = {
+		A: '01110,10001,10001,11111,10001,10001,10001', C: '01110,10001,10000,10000,10000,10001,01110',
+		E: '11111,10000,10000,11110,10000,10000,11111', I: '01110,00100,00100,00100,00100,00100,01110',
+		M: '10001,11011,10101,10101,10001,10001,10001', N: '10001,11001,10101,10011,10001,10001,10001',
+		O: '01110,10001,10001,10001,10001,10001,01110', R: '11110,10001,10001,11110,10100,10010,10001',
+		T: '11111,00100,00100,00100,00100,00100,00100',
+		0: '01110,10001,10011,10101,11001,10001,01110', 1: '00100,01100,00100,00100,00100,00100,01110',
+		2: '01110,10001,00001,00010,00100,01000,11111', 3: '11110,00001,00001,01110,00001,00001,11110',
+		4: '00010,00110,01010,10010,11111,00010,00010', 5: '11111,10000,11110,00001,00001,10001,01110',
+		6: '00110,01000,10000,11110,10001,10001,01110', 7: '11111,00001,00010,00100,01000,01000,01000',
+		8: '01110,10001,10001,01110,10001,10001,01110', 9: '01110,10001,10001,01111,00001,00010,01100',
+		'%': '11001,11010,00010,00100,01000,01011,10011',
+	};
+	window.drawPixelText = function (cv, text, cell, color) {
+		const w = text.length * 6 - 1;
+		cv.width = (w + 2) * cell; cv.height = 9 * cell;
+		const ctx = cv.getContext('2d');
+		ctx.clearRect(0, 0, cv.width, cv.height);
+		for (const pass of [0, 1]) {
+			for (let i = 0; i < text.length; i++) {
+				const rows = (F[text[i]] || '').split(',');
+				for (let y = 0; y < rows.length; y++) for (let x = 0; x < 5; x++) {
+					if (rows[y][x] !== '1') continue;
+					ctx.fillStyle = pass === 0 ? '#000' : color;
+					const o = pass === 0 ? cell : 0;
+					ctx.fillRect(((1 + i * 6 + x) * cell) + o, ((1 + y) * cell) + o, cell, cell);
+				}
+			}
+		}
+	};
+	drawPixelText(document.getElementById('status-label'), 'CARICAMENTO', 5, '#f5c242');
+	drawPixelText(document.getElementById('status-pct'), '0%', 4, '#f3e3a8');
+	const pal = { B: '#4080f2', w: '#d1ecff', g: '#ffcc4d', h: '#334db3', o: '#0d081a' };
+	const ctx = document.getElementById('status-icon').getContext('2d');
+	for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+		const c = out[y][x];
+		if (c === '.') continue;
+		ctx.fillStyle = pal[c];
+		ctx.fillRect(x, y, 1, 1);
+	}
+}());
+</script>
+		<script src="index.js"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":52198828,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+	const statusPct = document.getElementById('status-pct');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.remove();
+			initializing = false;
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('An unknown error occurred.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			// There's a chance that installing the service worker would fix the issue
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				// For some reason, `getRegistration()` can stall
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				// Reload if there was no error.
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			// Display the message as usual
+			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusProgress.value = current;
+					statusProgress.max = total;
+					drawPixelText(statusPct, Math.floor(current * 100 / total) + '%', 4, '#f3e3a8');
+				} else {
+					statusProgress.removeAttribute('value');
+					statusProgress.removeAttribute('max');
+				}
+			},
+		}).then(() => {
+			// la schermata resta finche' il gioco ha finito di prepararsi (lo segnala con window.__gameReady): niente schermo nero in mezzo
+			const hide = () => setStatusMode('hidden');
+			window.__hideLoader = hide;
+			if (window.__gameReady) { hide(); } else { setTimeout(hide, 25000); }
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
+
+
